@@ -205,11 +205,13 @@ def _text_encoder(original, guess, component_name, state_dict, extra, more):
         raise PlatoError(f"{TAG} {len(files)} text encoders are selected for {label} ({', '.join(os.path.basename(path) for path in files)}). Select one under VAE / Text Encoder: the Qwen 3.5 file, or the model's own text encoder.")
     width = (getattr(guess, "unet_config", None) or {}).get("text_dim") if target == H3 else None
     try:
-        info = keys.resolve(getattr(guess, _KEYS, []), donor, target, DONOR_WIDTH, width, fetch=_download)
-        key = keys.load(info)
+        found, passed = keys.resolve_all(getattr(guess, _KEYS, []), donor, target, DONOR_WIDTH, width, fetch=_download, choose_later=target == KREA2)
+        loaded = [keys.load(info) for info in found]
     except (keys.KeyProblem, fetch.FetchError) as problem:
         raise PlatoError(f"{TAG} {problem}") from problem
+    info, key = found[0], loaded[0]
     projection = Projection(key, sink=_sink() if target == H3 else None)
+    candidates = [(Projection(k), k.info, k.probe) for k in loaded] if len(loaded) > 1 else None
 
     with open(os.path.join(_moss_repo, "model_index.json"), encoding="utf-8") as handle:
         lib_name, cls_name = json.load(handle)["text_encoder"]
@@ -218,10 +220,17 @@ def _text_encoder(original, guess, component_name, state_dict, extra, more):
     if not isinstance(encoder, PlatoQwen35):
         raise PlatoError(f"{TAG} Forge Neo built {type(encoder).__name__} from {os.path.basename(donor)}: this version of Forge Neo loads Qwen 3.5 differently, and the extension does not match it.")
     try:
+        for candidate_projection, candidate_info, _ in candidates or []:
+            encoder.attach(candidate_projection, candidate_info.name, candidate_info)  # each must fit this encoder
         encoder.attach(projection, info.name, info)
     except ValueError as problem:
         raise PlatoError(f"{TAG} {info.name} cannot be used with {os.path.basename(donor)}: {problem}.") from problem
-    print(f"{TAG} {label} reads its prompt through {os.path.basename(donor)} and the key {info.name}. The model's own text encoder is not loaded.")
+    encoder.candidates = candidates
+    if candidates:
+        skipped = f" Passed over, as they carry no probe: {', '.join(i.name for i in passed)}." if passed else ""
+        print(f"{TAG} {label} reads its prompt through {os.path.basename(donor)}. Keys next to it: {', '.join(i.name for i in found)}; the one fitted on this encoder is chosen at the first prompt.{skipped} The model's own text encoder is not loaded.")
+    else:
+        print(f"{TAG} {label} reads its prompt through {os.path.basename(donor)} and the key {info.name}. The model's own text encoder is not loaded.")
     return encoder
 
 

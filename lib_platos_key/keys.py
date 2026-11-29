@@ -39,7 +39,9 @@ MAX_KEY_BYTES = 600 << 20
 MAX_HEADER_BYTES = 64 << 20
 
 _NYNXZ_TENSORS = {"weight", "mu_x", "mu_y"}
-_NYNXZ_KNOWN = _NYNXZ_TENSORS | {"scale", "source_token_rms", "target_token_rms"}
+# "probe": written by this extension's fitting, the donor's mean state at each of the key's layers for one fixed
+# sentence (krea2.PROBE); with several keys next to a text encoder it tells which one was fitted on that encoder
+_NYNXZ_KNOWN = _NYNXZ_TENSORS | {"scale", "source_token_rms", "target_token_rms", "probe"}
 _ALISSONERDX_TENSORS = {"R", "scale", "donor_mean", "target_mean"}
 
 # Krea 2 reads twelve hidden layers of Qwen3-VL 4B, 2560 wide, behind its system prompt
@@ -67,6 +69,7 @@ class KeyInfo:
     strip: str = ""  # KREA2_STRIP: the tokens up to the user's turn are cut off; empty: none are
     strip_prompt: bool = False  # whether the prompt is trimmed before it goes into the template
     problem: str = ""
+    has_probe: bool = False  # it carries the donor's answer to the probe sentence (see _NYNXZ_KNOWN)
 
     @property
     def name(self) -> str:
@@ -85,6 +88,7 @@ class Key:
     weight: torch.Tensor  # [maps, d_target, d_source], as torch.nn.functional.linear takes it
     mean_in: torch.Tensor  # [maps, d_source], fp32
     mean_out: torch.Tensor  # [maps, d_target], fp32
+    probe: torch.Tensor | None = None  # [maps, d_source], fp32, or None
 
 
 # --- headers --------------------------------------------------------------------------------------------------
@@ -150,6 +154,9 @@ def _nynxz(path: str, tensors: dict, metadata: dict) -> KeyInfo:
     means = ([maps, d_source], [maps, d_target]) if len(weight) == 3 else ([d_source], [d_target])
     if (_shape(tensors, "mu_x"), _shape(tensors, "mu_y")) != means:
         problems.append("its mean vectors do not fit its weight")
+    has_probe = "probe" in tensors
+    if has_probe and _shape(tensors, "probe") != [maps, d_source]:
+        problems.append("its probe does not fit its weight")
 
     spec = entry("source_layer", "last").strip()
     layers = None
@@ -180,7 +187,7 @@ def _nynxz(path: str, tensors: dict, metadata: dict) -> KeyInfo:
 
     target = KREA2 if entry("target_preset").strip().lower() == KREA2 else ""
     final_norm = True if layers is None else _flag(entry("source_layer_norm", "false"))
-    return KeyInfo(path, NYNXZ, target, d_source, d_target, layers, final_norm, template, strip, _flag(entry("strip_prompt", "false")), _first(problems))
+    return KeyInfo(path, NYNXZ, target, d_source, d_target, layers, final_norm, template, strip, _flag(entry("strip_prompt", "false")), _first(problems), has_probe)
 
 
 def _alissonerdx(path: str, tensors: dict, metadata: dict) -> KeyInfo:
@@ -285,7 +292,18 @@ def find(folder, target: str, d_source: int, d_target: int | None = None) -> lis
 
 
 def resolve(selected: Iterable, donor_path, target: str, d_source: int, d_target: int | None = None, fetch: Callable[[str, str], str] | None = None) -> KeyInfo:
-    """The key for `target`: the selected one, else the one next to the donor file, else a downloaded one.
+    """The one key for `target`; see resolve_all. Several candidates are an error here."""
+    found, _ = resolve_all(selected, donor_path, target, d_source, d_target, fetch, choose_later=False)
+    return found[0]
+
+
+def resolve_all(selected: Iterable, donor_path, target: str, d_source: int, d_target: int | None = None, fetch: Callable[[str, str], str] | None = None, choose_later: bool = True) -> tuple[list[KeyInfo], list[KeyInfo]]:
+    """(candidates, keys passed over) for `target`: the selected key, else the keys next to the donor file, else a
+    downloaded one.
+
+    With several keys next to the donor and choose_later, the ones that carry a probe are all candidates: the right
+    one is told at the first prompt by the donor's answer to the probe sentence (krea2.choose); keys without a probe
+    are then passed over. Without probes, several keys are an error that asks for one to be selected.
 
     selected: the key files the user selected, as paths. fetch(target, folder): downloads the published key into
     the folder and returns its path, or raises. Raises KeyProblem with a text for the user.
@@ -299,21 +317,24 @@ def resolve(selected: Iterable, donor_path, target: str, d_source: int, d_target
         reason = fits(chosen[0], target, d_source, d_target)
         if reason:
             raise KeyProblem(f"{chosen[0].name} cannot be used here: {reason}. Deselect it, or select the key for {label}.")
-        return chosen[0]
+        return [chosen[0]], []
 
     folder = os.path.dirname(os.path.abspath(str(donor_path)))
     found = find(folder, target, d_source, d_target)
+    probed = [info for info in found if info.has_probe]
+    if len(found) > 1 and choose_later and probed:
+        return probed, [info for info in found if not info.has_probe]
     if len(found) > 1:
         raise KeyProblem(f"{len(found)} keys for {label} are next to {os.path.basename(str(donor_path))} ({', '.join(info.name for info in found)}). Select the one to use under VAE / Text Encoder.")
     if found:
-        return found[0]
+        return [found[0]], []
     if fetch is None:
         raise KeyProblem(f"No key for {label} is next to {os.path.basename(str(donor_path))}. Put the key file into {folder}.")
     info = inspect(fetch(target, folder))
     reason = "it is not a key file" if info is None else fits(info, target, d_source, d_target)
     if reason:
         raise KeyProblem(f"The downloaded key cannot be used: {reason}.")
-    return info
+    return [info], []
 
 
 # --- tensors --------------------------------------------------------------------------------------------------
@@ -340,4 +361,5 @@ def load(info: KeyInfo) -> Key:
         mean_in, mean_out = tensors["donor_mean"][None], tensors["target_mean"][None]
     if tuple(weight.shape) != (info.maps, info.d_target, info.d_source):
         raise KeyProblem(f"{info.name} changed on disk since it was looked at.")
-    return Key(info, weight, mean_in.to(torch.float32), mean_out.to(torch.float32))
+    probe = tensors.get("probe")
+    return Key(info, weight, mean_in.to(torch.float32), mean_out.to(torch.float32), None if probe is None else probe.to(torch.float32))

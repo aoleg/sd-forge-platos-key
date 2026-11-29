@@ -29,6 +29,8 @@ class PlatoQwen35(llama.Qwen35_9B):
         self.projection = None
         self.key_name = ""
         self.key_info = None  # keys.KeyInfo: the key's template and prefix strip, for the text engine
+        # several keys that carry a probe: [(projection, info, probe)]; the text engine picks one at the first prompt
+        self.candidates = None
         # a key of several maps needs this extension's text engine around it (template, prefix strip); until that
         # engine is in place, a forward pass would give the image model states it cannot read
         self.armed = False

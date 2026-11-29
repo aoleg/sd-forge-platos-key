@@ -18,7 +18,9 @@ import importlib
 import json
 import os
 
+import torch
 from backend.args import dynamic_args
+from backend.nn.llm import llama
 from backend.text_processing import emphasis
 from backend.text_processing._comfy import INF, SDClipModel, SDTokenizer
 from backend.text_processing.krea2_engine import Qwen3VL4BEngine
@@ -28,6 +30,21 @@ from .keys import KREA2, KeyInfo
 
 TAG = "[Plato's Key]"
 USER_TURN = "<|im_start|>user\n"
+# One fixed sentence: a key made by this extension stores the donor's mean state for it at each of the key's layers.
+# A fine-tune of the donor answers it differently enough (cosine about 0.75 to 0.85 in the deep layers, against 0.99
+# for an abliterated or requantised copy) to tell which key was fitted on the encoder that is loaded.
+PROBE = 'A photograph of a quiet street in the evening: two people talk beside a parked car, and a shop sign above them reads "BAKERY".'
+
+
+def probe_states(engine, donor, layers, final_norm: bool):
+    """The donor's mean state for PROBE at each of `layers`, read as the engine reads a prompt: [layers, width]."""
+    ids = engine.tokenize(PROBE)
+    cut = engine.prefix_end(ids)
+    donor_ids, last = engine.pieces.read(ids)
+    device = donor.get_input_embeddings().weight.device
+    embeds = donor.get_input_embeddings()(torch.tensor([donor_ids], device=device)).float()
+    _, states = llama.Qwen35_9B.forward(donor, None, None, embeds=embeds, num_tokens=[len(donor_ids)], intermediate_output=list(layers), final_layer_norm_intermediate=final_norm, dtype=torch.float32)
+    return states[0, : len(layers)][:, last][:, cut:].float().mean(1).cpu()
 
 
 class Pieces:
@@ -96,8 +113,26 @@ class PlatoKrea2Engine(Qwen3VL4BEngine):
             return found[1] + 3
         return 0
 
+    def choose(self) -> None:
+        """Of several keys next to the text encoder, the one whose probe this encoder answers most alike."""
+        donor = self.text_encoder.transformer
+        scores = []
+        for projection, info, probe in donor.candidates:
+            answer = probe_states(self, donor, info.layers, info.final_norm)
+            scores.append((float(torch.nn.functional.cosine_similarity(answer, probe.float(), dim=-1).mean()), projection, info))
+        scores.sort(key=lambda item: -item[0])
+        best, projection, info = scores[0]
+        donor.attach(projection, info.name, info)
+        donor.candidates = None
+        donor.armed = True
+        self.info = info
+        others = ", ".join(f"{i.name} {s:.3f}" for s, _, i in scores[1:])
+        print(f"{TAG} This text encoder matches {info.name} (probe {best:.3f}; {others}).")
+
     def encode(self, line: str):
         """[Krea 2's tokens after the system turn, layers, width] for one prompt."""
+        if getattr(self.text_encoder.transformer, "candidates", None):
+            self.choose()
         # Forge Neo's own engine trims the prompt; the key's prompts had no space around them either
         target_ids = self.tokenize(line.strip())
         donor_ids, last = self.pieces.read(target_ids)
