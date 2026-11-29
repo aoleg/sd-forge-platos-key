@@ -28,18 +28,20 @@ class PlatoQwen35(llama.Qwen35_9B):
         super().__init__(config_dict)
         self.projection = None
         self.key_name = ""
+        self.key_info = None  # keys.KeyInfo: the key's template and prefix strip, for the text engine
         # a key of several maps needs this extension's text engine around it (template, prefix strip); until that
         # engine is in place, a forward pass would give the image model states it cannot read
         self.armed = False
 
-    def attach(self, projection: Projection, key_name: str = "") -> None:
+    def attach(self, projection: Projection, key_name: str = "", info=None) -> None:
         if projection.in_features != self.model.config.hidden_size:
             raise ValueError(f"the key takes {projection.in_features}-wide states, the text encoder gives {self.model.config.hidden_size}-wide ones")
         taps = projection.layers
         if taps is not None and (list(taps) != sorted(set(taps)) or taps[-1] >= self.num_layers):
             raise ValueError(f"the key's layers {list(taps)} are not an ascending list below this encoder's {self.num_layers} layers")
         self.projection = projection
-        self.key_name = key_name
+        self.key_name = key_name or getattr(info, "name", "")
+        self.key_info = info
         self.armed = taps is None
 
     def forward(self, input_ids, attention_mask=None, embeds=None, num_tokens=None, intermediate_output=None, final_layer_norm_intermediate=True, dtype=None, embeds_info=None, **kwargs):

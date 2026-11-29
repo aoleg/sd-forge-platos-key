@@ -218,7 +218,7 @@ def _text_encoder(original, guess, component_name, state_dict, extra, more):
     if not isinstance(encoder, PlatoQwen35):
         raise PlatoError(f"{TAG} Forge Neo built {type(encoder).__name__} from {os.path.basename(donor)}: this version of Forge Neo loads Qwen 3.5 differently, and the extension does not match it.")
     try:
-        encoder.attach(projection, info.name)
+        encoder.attach(projection, info.name, info)
     except ValueError as problem:
         raise PlatoError(f"{TAG} {info.name} cannot be used with {os.path.basename(donor)}: {problem}.") from problem
     print(f"{TAG} {label} reads its prompt through {os.path.basename(donor)} and the key {info.name}. The model's own text encoder is not loaded.")
