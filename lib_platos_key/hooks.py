@@ -178,7 +178,7 @@ def _interrupted() -> bool:
         return False
 
 
-def _download(target: str, folder: str) -> str:
+def _download(target: str, folder: str) -> list[str]:
     return fetch.ensure(target, folder, should_stop=_interrupted)
 
 

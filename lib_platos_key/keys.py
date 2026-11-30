@@ -313,22 +313,22 @@ def find(folder, target: str, d_source: int, d_target: int | None = None) -> lis
     return found
 
 
-def resolve(selected: Iterable, donor_path, target: str, d_source: int, d_target: int | None = None, fetch: Callable[[str, str], str] | None = None) -> KeyInfo:
+def resolve(selected: Iterable, donor_path, target: str, d_source: int, d_target: int | None = None, fetch: Callable[[str, str], str | list[str]] | None = None) -> KeyInfo:
     """The one key for `target`; see resolve_all. Several candidates are an error here."""
     found, _ = resolve_all(selected, donor_path, target, d_source, d_target, fetch, choose_later=False)
     return found[0]
 
 
-def resolve_all(selected: Iterable, donor_path, target: str, d_source: int, d_target: int | None = None, fetch: Callable[[str, str], str] | None = None, choose_later: bool = True) -> tuple[list[KeyInfo], list[KeyInfo]]:
-    """(candidates, keys passed over) for `target`: the selected key, else the keys next to the donor file, else a
-    downloaded one.
+def resolve_all(selected: Iterable, donor_path, target: str, d_source: int, d_target: int | None = None, fetch: Callable[[str, str], str | list[str]] | None = None, choose_later: bool = True) -> tuple[list[KeyInfo], list[KeyInfo]]:
+    """(candidates, keys passed over) for `target`: the selected key, else the keys next to the donor file, else the
+    downloaded ones.
 
     With several keys next to the donor and choose_later, the ones that carry a probe are all candidates: the right
     one is told at the first prompt by the donor's answer to the probe sentence (krea2.choose); keys without a probe
     are then passed over. Without probes, several keys are an error that asks for one to be selected.
 
-    selected: the key files the user selected, as paths. fetch(target, folder): downloads the published key into
-    the folder and returns its path, or raises. Raises KeyProblem with a text for the user.
+    selected: the key files the user selected, as paths. fetch(target, folder): downloads the published keys into
+    the folder and returns their paths (or one path), or raises. Raises KeyProblem with a text for the user.
     """
     label = TARGET_LABELS[target]
     chosen = [inspect(path) for path in selected]
@@ -352,11 +352,14 @@ def resolve_all(selected: Iterable, donor_path, target: str, d_source: int, d_ta
         return [found[0]], []
     if fetch is None:
         raise KeyProblem(f"No key for {label} is next to {os.path.basename(str(donor_path))}. Put the key file into {folder}.")
-    info = inspect(fetch(target, folder))
-    reason = "it is not a key file" if info is None else fits(info, target, d_source, d_target)
-    if reason:
-        raise KeyProblem(f"The downloaded key cannot be used: {reason}.")
-    return [info], []
+    fetched = fetch(target, folder)
+    for path in [fetched] if isinstance(fetched, str) else fetched:
+        info = inspect(path)
+        reason = "it is not a key file" if info is None else fits(info, target, d_source, d_target)
+        if reason:
+            raise KeyProblem(f"The downloaded key {os.path.basename(str(path))} cannot be used: {reason}.")
+    # the downloaded keys are in the folder now: they are taken as if they had been there
+    return resolve_all([], donor_path, target, d_source, d_target, None, choose_later)
 
 
 # --- tensors --------------------------------------------------------------------------------------------------

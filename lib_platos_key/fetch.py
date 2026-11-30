@@ -1,8 +1,10 @@
-"""Download a published key when none is at hand.
+"""Download this extension's keys when none is at hand.
 
-When a Qwen 3.5 text encoder is selected for Krea 2 or MiniMax-H3-Image and no key is selected or lies next to it,
-the key its authors published is downloaded once into the text encoder's folder, from a pinned revision, and
-checked against its size and SHA-256. It is found there from then on.
+When a Qwen 3.5 text encoder is selected for Krea 2 and no key is selected or lies next to it, the keys published
+with this extension are downloaded once into the text encoder's folder, from a pinned revision, and each is checked
+against its size and SHA-256. They are found there from then on, and the one fitted on the encoder is chosen at the
+first prompt. Keys are downloaded only from the extension's own repository; for a model without keys there, the
+user puts the key file in place by hand.
 
 Without a key the model cannot be loaded, so a failed download raises: the text says where to get the file by
 hand. A failure is remembered for the session, so the next image does not wait for the same failure again.
@@ -15,7 +17,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .keys import H3, KREA2, TARGET_LABELS
+from .keys import KREA2, TARGET_LABELS
 
 CHUNK = 1 << 20
 TAG = "[Plato's Key]"
@@ -51,23 +53,29 @@ class KeyDownload:
         return f"{self.size / 1e6:.0f} MB"
 
 
-# the keys for a Qwen 3.5 9B donor, as published on 2026-11-29
+REPO = "aoleg/qwen3.5-9b-krea2-platos-keys"
+REVISION = "3763c532ff8748c191a8f3c60b7668fcca2ed079"
+
+# the keys for a Qwen 3.5 9B donor, as published on 2026-11-30: stock (key v2 with the projector) and the FLUX 3
+# prompt upsampler; each carries a probe, so both are downloaded and the right one is chosen at the first prompt
 DOWNLOADS = {
-    KREA2: KeyDownload(
-        repo="nynxz/PlatoKeys",
-        revision="69c4f73db84c5cde2def8890da1ac06f27355ad0",
-        filename="krea2/qwen35_9b_to_qwen3vl_4b_krea2_ridge.safetensors",
-        size=251979624,
-        sha256="9434293eb3a141186f297e5513bc995c326eb071bafb7f8f064fc217fceaf6ad",
-        licence="Apache 2.0",
-    ),
-    H3: KeyDownload(
-        repo="Alissonerdx/TE-PK-Minimax-H3",
-        revision="973b0fb2c7a758f31c8874982070e94ad2fa1226",
-        filename="qwen3.5/minimax_h3_32b_pk_ridge_qwen3.5_9b.safetensors",
-        size=83923972,
-        sha256="de45f4d045ea88eefa48f68f2332c0c356ea52f74eeca3b01eadb917aea37da3",
-        licence="Apache 2.0",
+    KREA2: (
+        KeyDownload(
+            repo=REPO,
+            revision=REVISION,
+            filename="qwen35_9b_to_qwen3vl_4b_krea2_pieces2_residual2.safetensors",
+            size=416320208,
+            sha256="b15c9f2c639eaaf45d92fac8546444d1f7c170b4b83ff37a27a1b3734a48ad7f",
+            licence="AGPL-3.0",
+        ),
+        KeyDownload(
+            repo=REPO,
+            revision=REVISION,
+            filename="qwen35_9b_flux3_upsampler_to_qwen3vl_4b_krea2_pieces2_ridge.safetensors",
+            size=252176480,
+            sha256="ec930881a994ff8bc8b0a2925be09642d5a01a34c8d336e4d3eb2004793c88a8",
+            licence="AGPL-3.0",
+        ),
     ),
 }
 
@@ -178,13 +186,19 @@ def download(source: KeyDownload, target: str, *, should_stop: Callable[[], bool
         raise FetchError(_explain(problem, host)) from problem
 
 
-def ensure(target: str, folder: str, *, should_stop: Callable[[], bool] | None = None, log: Callable[[str], None] = print, endpoint: str | None = None, progress: bool = True, sources: dict | None = None) -> str:
-    """The path of the published key for `target` in `folder`, downloaded first. Raises FetchError.
+def ensure(target: str, folder: str, *, should_stop: Callable[[], bool] | None = None, log: Callable[[str], None] = print, endpoint: str | None = None, progress: bool = True, sources: dict | None = None) -> list[str]:
+    """The paths of the published keys for `target` in `folder`, downloaded first. Raises FetchError.
 
-    The message of a failure says how to get the file by hand. An interrupted download is not remembered as a
-    failure: the next try resumes it.
+    sources: {target: KeyDownload or a tuple of them}; DOWNLOADS when None. The message of a failure says how to
+    get the file by hand. An interrupted download is not remembered as a failure: the next try resumes it.
     """
-    source = (DOWNLOADS if sources is None else sources)[target]
+    entry = (DOWNLOADS if sources is None else sources).get(target)
+    if not entry:
+        raise FetchError(f"No key for {TARGET_LABELS[target]} is next to the text encoder, and none is published for download. Put the key file into {folder}.")
+    return [_ensure_one(source, target, folder, should_stop=should_stop, log=log, endpoint=endpoint, progress=progress) for source in (entry if isinstance(entry, tuple) else (entry,))]
+
+
+def _ensure_one(source: KeyDownload, target: str, folder: str, *, should_stop, log, endpoint, progress) -> str:
     label = TARGET_LABELS[target]
     path = os.path.join(str(folder), source.save_as)
     with _lock:

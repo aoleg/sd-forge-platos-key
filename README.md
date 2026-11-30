@@ -36,15 +36,15 @@ So each of the smaller encoders gives something up: one writes poorly, one had t
 
 ## Where this comes from
 
-This extension brings other people's work to Forge Neo. The idea, the file formats and the published key files are theirs.
+This extension brings other people's work to Forge Neo. The idea and the file formats are theirs.
 
 - **The method** is Plato's Key, by Vivien Cheng, Jerry Liu, Morris Yau and Chris Ré of Stanford Hazy Research: [Plato's Key](https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key). A "key" is a small file that translates what one text encoder says into what another would have said. It is calculated in one step from pairs of examples, with no training of the image model or of either encoder.
-- **The published key for Krea 2**, and the file format it comes in, are from [ComfyUI-PlatoKeys](https://github.com/Nynxz/ComfyUI-PlatoKeys) by Nynxz. The key files are published at [nynxz/PlatoKeys](https://huggingface.co/nynxz/PlatoKeys).
+- **The first key for Krea 2**, and the file format our keys use, are from [ComfyUI-PlatoKeys](https://github.com/Nynxz/ComfyUI-PlatoKeys) by Nynxz. Nynxz's key files are published at [nynxz/PlatoKeys](https://huggingface.co/nynxz/PlatoKeys).
 - **The key for MiniMax-H3-Image**, and its file format, are from [ComfyUI-H3-Text-Encoders](https://github.com/alisson-anjos/ComfyUI-H3-Text-Encoders) by Alisson Anjos. The key files are published at [Alissonerdx/TE-PK-Minimax-H3](https://huggingface.co/Alissonerdx/TE-PK-Minimax-H3).
 - **The text encoder** is Qwen 3.5 9B by the Qwen team at Alibaba, in the single-file form published at [Comfy-Org/Qwen3.5](https://huggingface.co/Comfy-Org/Qwen3.5).
-- **Key v2, the projector and the upsampler key** for Krea 2 were fitted by us with the Plato's Key method, in Nynxz's file format. See [Which key](#which-key).
+- **Our keys for Krea 2** were fitted and trained by us with the Plato's Key method, in Nynxz's file format, and are published at [aoleg/qwen3.5-9b-krea2-platos-keys](https://huggingface.co/aoleg/qwen3.5-9b-krea2-platos-keys). See [Which key](#which-key).
 
-The code of this extension was written for Forge Neo and takes no code from either ComfyUI pack. Key files are not part of this repository. When no key is next to the text encoder, the extension downloads the published one from its authors' page.
+The code of this extension was written for Forge Neo and takes no code from either ComfyUI pack. Key files are not part of this repository. When no key is next to the text encoder, the extension downloads our keys from [our Hugging Face page](https://huggingface.co/aoleg/qwen3.5-9b-krea2-platos-keys), and from nowhere else.
 
 ## Install
 
@@ -61,36 +61,34 @@ The extension adds nothing to the screen. It works through the **VAE / Text Enco
 | File | What it is | Size |
 |---|---|---|
 | `qwen3.5_9b_int8_convrot.safetensors` | The Qwen 3.5 9B text encoder, from [Comfy-Org/Qwen3.5](https://huggingface.co/Comfy-Org/Qwen3.5/tree/main/text_encoders) | 9.7 GB |
-| A key for Krea 2 | The file that translates what the encoder says into what Krea 2 reads. See [Which key](#which-key). | 250 to 420 MB |
+| A key for Krea 2 | The file that translates what the encoder says into what Krea 2 reads. See [Which key](#which-key). | 252 or 416 MB |
 
 If you already use MOSS-Image, you already have the encoder: it is the same file.
 
-Put both files in your text encoder folder: `models/text_encoder` inside Forge Neo, or the folder you gave Forge with `--text-encoder-dirs`. The key must be in the same folder as the encoder.
+Put the encoder in your text encoder folder: `models/text_encoder` inside Forge Neo, or the folder you gave Forge with `--text-encoder-dirs`. A key must be in the same folder as the encoder.
 
-If there is no key next to the encoder, the extension downloads Nynxz's published key into that folder the first time you generate with Krea 2 (once, with a check that it is the right file). It works, but key v2 gives better results.
+You do not have to get the keys yourself. The first time you generate with Krea 2 and the Qwen 3.5 encoder, if no key is next to the encoder, the extension downloads both of our keys from [aoleg/qwen3.5-9b-krea2-platos-keys](https://huggingface.co/aoleg/qwen3.5-9b-krea2-platos-keys) into that folder: 668 MB, once, each checked against its SHA-256. From then on it finds them there. If you download them by hand, put them next to the encoder file.
 
 ### Which key
 
-| Key | Size | Use it |
+Our keys are published at [aoleg/qwen3.5-9b-krea2-platos-keys](https://huggingface.co/aoleg/qwen3.5-9b-krea2-platos-keys) (AGPL-3.0). Its page describes how they were made and what we measured.
+
+| Key | Size | For the text encoder |
 |---|---|---|
-| **Key v2**: `qwen35_9b_to_qwen3vl_4b_krea2_pieces2_ridge.safetensors` | 252 MB | Recommended for Qwen 3.5 9B. |
-| **Key v2 with the projector**: `qwen35_9b_to_qwen3vl_4b_krea2_pieces2_residual.safetensors` | 416 MB | Optional, in place of key v2 or beside it. |
-| **Upsampler key**: `qwen35_9b_flux3_upsampler_to_qwen3vl_4b_krea2_pieces2_ridge.safetensors` | 252 MB | Only with the FLUX 3 prompt upsampler version of Qwen 3.5 9B. |
-| **Published key**: `qwen35_9b_to_qwen3vl_4b_krea2_ridge.safetensors` | 252 MB | Downloaded by the extension when no key is there. |
+| `qwen35_9b_to_qwen3vl_4b_krea2_pieces2_residual2.safetensors` | 416 MB | Qwen 3.5 9B, stock or the "heretic" variant |
+| `qwen35_9b_flux3_upsampler_to_qwen3vl_4b_krea2_pieces2_ridge.safetensors` | 252 MB | The FLUX 3 prompt upsampler, a fine-tune of Qwen 3.5 9B |
 
-Our three keys are published on Hugging Face (link follows when the files are published).
-
-**Key v2** was fitted on about 23,500 image prompts: real captions in English and Russian, general prompts, English versions of the captions with Russian lettering, and a smaller share in German, Japanese and Chinese. Compared with the published key, which was fitted on English prompts, it gets Russian lettering right much more often and follows English prompts as well.
-
-**The projector** is a small trained network on top of key v2. The file holds key v2 and the projector together, so it replaces key v2 and needs nothing else. In our measurements its result is about 10 % closer to what Krea 2's own encoder gives. In pictures we saw no clear difference: try it, and keep it if you like what it does. It adds about 0.1 seconds to the encoding of each prompt, not to each sampling step.
+**The key for Qwen 3.5 9B** has two parts in one file: a linear key fitted on about 23,500 image prompts, and the projector, a small trained network on top of it. The prompts were real captions in English and Russian, general prompts, English versions of captions with Russian lettering, and a smaller share in German, Japanese and Chinese. Compared with Nynxz's first key, which was fitted on English prompts, it gets Russian lettering right much more often and follows English prompts as well. The projector brings it about 7 % closer to what Krea 2's own encoder gives, and adds about 0.1 seconds to the encoding of each prompt, not to each sampling step.
 
 **The upsampler key** is for the FLUX 3 prompt upsampler, a version of Qwen 3.5 9B retrained to write image prompts. It is a good writer for Prompt Expansion, but its lettering in pictures is clearly weaker than with the stock encoder, even with its own key.
 
+Nynxz's key (`qwen35_9b_to_qwen3vl_4b_krea2_ridge.safetensors` from [nynxz/PlatoKeys](https://huggingface.co/nynxz/PlatoKeys)) still works if you put it next to the encoder by hand. It is not downloaded.
+
 ### Several keys in one folder
 
-You can keep several of our keys next to the encoder. Each carries a short sample of the encoder it was fitted on. At the first prompt after the model loads, the extension compares the selected encoder with these samples and uses the key that fits it. When key v2 and key v2 with the projector are both there, the projector wins, since both were fitted on the same encoder. To use key v2 alone, remove the projector file, or select key v2 in the **VAE / Text Encoder** box.
+You can keep both of our keys next to the encoder. Each carries a short sample of the encoder it was fitted on. At the first prompt after the model loads, the extension compares the selected encoder with these samples and uses the key that fits it. To force one key, select it in the **VAE / Text Encoder** box.
 
-A key without a sample, such as the published key, is left unused when keys with samples are beside it. Two keys without samples are an error that asks you to select one.
+A key without a sample, such as Nynxz's key, is left unused when keys with samples are beside it. Two keys without samples are an error that asks you to select one.
 
 ### Setting it up
 
@@ -110,13 +108,13 @@ Forge Neo remembers the box for each UI preset, so your Krea 2 preset keeps this
 With one key in the folder, the console shows when the model loads:
 
 ```
-[Plato's Key] Krea 2 reads its prompt through qwen3.5_9b_int8_convrot.safetensors and the key qwen35_9b_to_qwen3vl_4b_krea2_pieces2_ridge.safetensors. The model's own text encoder is not loaded.
+[Plato's Key] Krea 2 reads its prompt through qwen3.5_9b_int8_convrot.safetensors and the key qwen35_9b_to_qwen3vl_4b_krea2_pieces2_residual2.safetensors. The model's own text encoder is not loaded.
 ```
 
 With several keys, it lists them when the model loads, and at the first prompt it says which one it uses:
 
 ```
-[Plato's Key] This text encoder matches qwen35_9b_to_qwen3vl_4b_krea2_pieces2_residual.safetensors (probe 1.000; qwen35_9b_to_qwen3vl_4b_krea2_pieces2_ridge.safetensors 1.000, qwen35_9b_flux3_upsampler_to_qwen3vl_4b_krea2_pieces2_ridge.safetensors 0.966).
+[Plato's Key] This text encoder matches qwen35_9b_to_qwen3vl_4b_krea2_pieces2_residual2.safetensors (probe 1.000; qwen35_9b_flux3_upsampler_to_qwen3vl_4b_krea2_pieces2_ridge.safetensors 0.966).
 ```
 
 If something is wrong (no key, two keys without samples, two text encoders), the model does not load, and the message says what to change.
@@ -129,8 +127,8 @@ Select Krea 2's own text encoder in the **VAE / Text Encoder** box again, in pla
 
 ### Good to know
 
-- **Lettering.** In our test, a poster prompt with Russian lettering over four seeds, Qwen 3.5 9B with key v2 and the projector spelled 19 of 24 Russian lines right, and Krea 2's own encoder 18. One weak spot is left: Latin words inside a Russian prompt often come out in Cyrillic letters, where Krea 2's own encoder keeps them Latin. With the FLUX 3 upsampler, 13 of 24 lines were right, with either key.
-- **Languages.** Key v2 comes closest for English and Russian prompts. German, Japanese and Chinese had a smaller share in its fitting, and other languages none.
+- **Lettering.** In our test, a poster prompt in a Russian and an English version over four seeds each, Qwen 3.5 9B with our key spelled 38 of 48 lines right, and Krea 2's own encoder 39: 20 against 18 in Russian, 18 against 21 in English. Krea 2's own encoder makes small spelling slips; Qwen 3.5 9B now and then moves words from one line to another. Latin words inside a Russian prompt often come out in Cyrillic letters, where Krea 2's own encoder keeps them Latin. With the FLUX 3 upsampler and its own key, 13 of 24 Russian lines were right.
+- **Languages.** Our keys come closest for English and Russian prompts. German, Japanese and Chinese had a smaller share in its fitting, and other languages none.
 - **Edits.** Reference pictures still reach Krea 2. Only the text encoder does not see them: the key translates text, not pictures. The console says so once.
 - **Prompt weights** such as `(word:1.3)` have no effect, as with Krea 2's own encoder in Forge Neo.
 - **Memory.** The Qwen 3.5 encoder takes about 8 GB on the graphics card, about as much as Krea 2's own encoder in bf16. The gain is one encoder file for several models and a larger, smarter encoder, not a smaller one.
