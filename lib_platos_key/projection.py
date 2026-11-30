@@ -1,8 +1,9 @@
 """A key as a module: donor hidden states in, the target encoder's states out.
 
-y = (x - mean_in) @ W.T + mean_out for every token, one map per hidden layer the image model reads. Computed in
-fp32, as both reference packs do, on whatever device the states are on: the weights follow the states, wherever
-Forge keeps this module.
+y = (x - mean_in) @ W.T + mean_out for every token, one map per hidden layer the image model reads, plus, for a key
+that carries one, a small trained network per map on the same input (keys.RESIDUAL_TENSORS). Computed in fp32, as
+both reference packs do, on whatever device the states are on: the weights follow the states, wherever Forge keeps
+this module.
 """
 
 import torch
@@ -36,6 +37,10 @@ class Projection(nn.Module):
             self.sink = _fixed(sink.reshape(-1).to(torch.float32))
         else:
             self.sink = None
+        # the network's matrices stay in the file's dtype too; its standardisation is fp32
+        self.residual = None
+        if key.residual is not None:
+            self.residual = nn.ParameterDict({name: _fixed(t if name in ("w1", "w2") else t.to(torch.float32)) for name, t in key.residual.items()})
 
     @property
     def maps(self) -> int:
@@ -61,6 +66,11 @@ class Projection(nn.Module):
         out = x.new_empty((*x.shape[:-1], self.out_features))
         for n in range(self.maps):
             out[:, n] = nn.functional.linear(x[:, n] - self.mean_in[n].to(x), self.weight[n].to(x), self.mean_out[n].to(x))
+            if self.residual is not None:
+                r = self.residual
+                z = (x[:, n] - r["mean"][n].to(x)) / r["std"][n].to(x)
+                hidden = nn.functional.gelu(torch.addmm(r["b1"][n].to(x), z.flatten(0, 1), r["w1"][n].to(x)))
+                out[:, n] += torch.addmm(r["b2"][n].to(x), hidden, r["w2"][n].to(x)).view_as(out[:, n])
         if self.sink is not None and out.shape[2]:
             out[:, 0, 0] = self.sink.to(out)
         return out if stacked else out.squeeze(1)

@@ -42,6 +42,10 @@ _NYNXZ_TENSORS = {"weight", "mu_x", "mu_y"}
 # "probe": written by this extension's fitting, the donor's mean state at each of the key's layers for one fixed
 # sentence (krea2.PROBE); with several keys next to a text encoder it tells which one was fitted on that encoder
 _NYNXZ_KNOWN = _NYNXZ_TENSORS | {"scale", "source_token_rms", "target_token_rms", "probe"}
+# "residual.*": written by this extension's training, a small network per map added to the linear map's output:
+# ((x - mean) / std) @ w1 + b1 -> GELU -> @ w2 + b2. All six or none.
+RESIDUAL_TENSORS = ("mean", "std", "w1", "b1", "w2", "b2")
+_RESIDUAL = {f"residual.{name}" for name in RESIDUAL_TENSORS}
 _ALISSONERDX_TENSORS = {"R", "scale", "donor_mean", "target_mean"}
 
 # Krea 2 reads twelve hidden layers of Qwen3-VL 4B, 2560 wide, behind its system prompt
@@ -70,6 +74,7 @@ class KeyInfo:
     strip_prompt: bool = False  # whether the prompt is trimmed before it goes into the template
     problem: str = ""
     has_probe: bool = False  # it carries the donor's answer to the probe sentence (see _NYNXZ_KNOWN)
+    has_residual: bool = False  # it carries a trained network on top of the linear map (see RESIDUAL_TENSORS)
 
     @property
     def name(self) -> str:
@@ -89,6 +94,7 @@ class Key:
     mean_in: torch.Tensor  # [maps, d_source], fp32
     mean_out: torch.Tensor  # [maps, d_target], fp32
     probe: torch.Tensor | None = None  # [maps, d_source], fp32, or None
+    residual: dict[str, torch.Tensor] | None = None  # RESIDUAL_TENSORS by name, as stored, or None
 
 
 # --- headers --------------------------------------------------------------------------------------------------
@@ -143,7 +149,7 @@ def _nynxz(path: str, tensors: dict, metadata: dict) -> KeyInfo:
     maps = weight[0] if len(weight) == 3 else 1
     d_target, d_source = weight[-2], weight[-1]
 
-    for name in sorted(set(tensors) - _NYNXZ_KNOWN):
+    for name in sorted(set(tensors) - _NYNXZ_KNOWN - _RESIDUAL):
         if name.startswith("pooled_"):
             problems.append("it also maps a pooled embedding, which the image models here do not take")
         elif name in ("target_prefix", "target_suffix"):
@@ -157,6 +163,22 @@ def _nynxz(path: str, tensors: dict, metadata: dict) -> KeyInfo:
     has_probe = "probe" in tensors
     if has_probe and _shape(tensors, "probe") != [maps, d_source]:
         problems.append("its probe does not fit its weight")
+    present = _RESIDUAL & set(tensors)
+    has_residual = bool(present)
+    if present and present != _RESIDUAL:
+        problems.append("its trained network is incomplete")
+    elif present:
+        hidden = _shape(tensors, "residual.b1")[-1:] or [0]
+        expected = {
+            "mean": [maps, d_source],
+            "std": [maps, d_source],
+            "w1": [maps, d_source, *hidden],
+            "b1": [maps, *hidden],
+            "w2": [maps, *hidden, d_target],
+            "b2": [maps, d_target],
+        }
+        if len(weight) != 3 or any(_shape(tensors, f"residual.{name}") != shape for name, shape in expected.items()):
+            problems.append("its trained network does not fit its weight")
 
     spec = entry("source_layer", "last").strip()
     layers = None
@@ -187,7 +209,7 @@ def _nynxz(path: str, tensors: dict, metadata: dict) -> KeyInfo:
 
     target = KREA2 if entry("target_preset").strip().lower() == KREA2 else ""
     final_norm = True if layers is None else _flag(entry("source_layer_norm", "false"))
-    return KeyInfo(path, NYNXZ, target, d_source, d_target, layers, final_norm, template, strip, _flag(entry("strip_prompt", "false")), _first(problems), has_probe)
+    return KeyInfo(path, NYNXZ, target, d_source, d_target, layers, final_norm, template, strip, _flag(entry("strip_prompt", "false")), _first(problems), has_probe, has_residual)
 
 
 def _alissonerdx(path: str, tensors: dict, metadata: dict) -> KeyInfo:
@@ -362,4 +384,5 @@ def load(info: KeyInfo) -> Key:
     if tuple(weight.shape) != (info.maps, info.d_target, info.d_source):
         raise KeyProblem(f"{info.name} changed on disk since it was looked at.")
     probe = tensors.get("probe")
-    return Key(info, weight, mean_in.to(torch.float32), mean_out.to(torch.float32), None if probe is None else probe.to(torch.float32))
+    residual = {name: tensors[f"residual.{name}"] for name in RESIDUAL_TENSORS} if info.has_residual else None
+    return Key(info, weight, mean_in.to(torch.float32), mean_out.to(torch.float32), None if probe is None else probe.to(torch.float32), residual)

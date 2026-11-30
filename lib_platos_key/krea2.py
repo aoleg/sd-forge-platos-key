@@ -114,13 +114,14 @@ class PlatoKrea2Engine(Qwen3VL4BEngine):
         return 0
 
     def choose(self) -> None:
-        """Of several keys next to the text encoder, the one whose probe this encoder answers most alike."""
+        """Of several keys next to the text encoder, the one whose probe this encoder answers most alike; of keys
+        fitted on the same encoder (the same answer to three places), one with a trained network on top."""
         donor = self.text_encoder.transformer
         scores = []
         for projection, info, probe in donor.candidates:
             answer = probe_states(self, donor, info.layers, info.final_norm)
             scores.append((float(torch.nn.functional.cosine_similarity(answer, probe.float(), dim=-1).mean()), projection, info))
-        scores.sort(key=lambda item: -item[0])
+        scores.sort(key=lambda item: (-round(item[0], 3), not item[2].has_residual))
         best, projection, info = scores[0]
         donor.attach(projection, info.name, info)
         donor.candidates = None
